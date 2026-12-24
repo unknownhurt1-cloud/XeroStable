@@ -1,0 +1,10 @@
+name: XeroStable
+version: 0.1
+main: xero.XeroStable
+api-version: '1.21'
+depend: [Citizens]
+commands:
+  xero: { description: Open the Xero Stable menu }
+  line: { description: Line up your army, usage: "/line <1-10>" }
+  follow: { description: Army follows you }
+  fight: { description: Fight another army, usage: "/fight <army|stop>" }

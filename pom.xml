@@ -1,0 +1,14 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>xero</groupId><artifactId>XeroStable</artifactId><version>0.1</version>
+  <properties><maven.compiler.release>21</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+  <repositories>
+    <repository><id>paper</id><url>https://repo.papermc.io/repository/maven-public/</url></repository>
+    <repository><id>citizens</id><url>https://maven.citizensnpcs.co/repo</url></repository>
+  </repositories>
+  <dependencies>
+    <dependency><groupId>io.papermc.paper</groupId><artifactId>paper-api</artifactId><version>1.21.11-R0.1-SNAPSHOT</version><scope>provided</scope></dependency>
+    <dependency><groupId>net.citizensnpcs</groupId><artifactId>citizensapi</artifactId><version>2.0.41-SNAPSHOT</version><scope>provided</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions></dependency>
+  </dependencies>
+</project>

@@ -1,0 +1,40 @@
+max-army: 1001
+stun-slam: true
+bedrock-ticks: 2400
+death-sound: "minecraft:entity.wither.death"   # swap for your resource pack sound
+
+# Maps: put a world folder with the same id in the server root, otherwise a flat placeholder is made.
+maps:
+  null_capital:    { name: "Null Capital",   army: null_army }
+  parrot_kingdom:  { name: "Parrot Kingdom", army: parrot }
+  cindercrest:     { name: "Cindercrest",    army: cindercrest }
+  clown_city:      { name: "Clown Civilization", army: clownpierce }
+  law:             { name: "The LAW",        army: law }
+  mafia:           { name: "The Mafia",      army: mafia }
+  pirates:         { name: "Pirate Civilization", army: clownpierce }
+  spawn:           { name: "Spawn",          army: parrot }
+  purgatory:       { name: "Purgatory",      army: null_army }
+
+# skin: a Minecraft username. For exact skins set skin-value and skin-signature (from mineskin.org).
+# members: "Name:kit". Extra bots are named prefix_number.
+armies:
+  null_army:   { display: "Null Army",   color: BLACK,  prefix: Null,   skin: "", skin-value: "", skin-signature: "", members: ["Null:mace", "Null_Leader:sword"] }
+  clownpierce: { display: "ClownPierce Army", color: RED, prefix: Clown, members: ["ClownPierce:clown", "FerreMC:sword", "Shoebilly:axe", "TorrinTheTitan:mace"] }
+  parrot:      { display: "Parrot's Army", color: LIME, prefix: Parrot, members: ["ParrotX2:parrot"] }
+  cindercrest: { display: "Cindercrest Army", color: ORANGE, prefix: Cinder, members: ["Cinder_Captain:cart"] }
+  law:         { display: "LAW Army",    color: BLUE,   prefix: Law,    members: ["Law_Captain:axe"] }
+  mafia:       { display: "Mafia Army",  color: GRAY,   prefix: Mafia,  members: ["Mafia_Boss:sword"] }
+
+# First item = main hand. Add or edit freely.
+kits:
+  sword:  [NETHERITE_SWORD, GOLDEN_APPLE, ENDER_PEARL, COBWEB]
+  axe:    [NETHERITE_AXE, NETHERITE_SWORD, GOLDEN_APPLE, ENDER_PEARL]
+  mace:   [MACE, NETHERITE_AXE, WIND_CHARGE, GOLDEN_APPLE, ENDER_PEARL]
+  cart:   [NETHERITE_SWORD, RAIL, TNT_MINECART, BOW, GOLDEN_APPLE]
+  clown:  [NETHERITE_SWORD, MACE, COBWEB, ENDER_PEARL, ENCHANTED_GOLDEN_APPLE]
+  parrot: [NETHERITE_SWORD, NETHERITE_AXE, COBWEB, ENDER_PEARL, GOLDEN_APPLE]
+  wemmbu: [MACE, NETHERITE_SWORD, WIND_CHARGE, ENDER_PEARL, GOLDEN_APPLE]
+  spoke:  [NETHERITE_SWORD, COBWEB, ENDER_PEARL, GOLDEN_APPLE]
+
+missions:
+  spoke_purgatory: { name: "Spoke: Escape Purgatory", map: purgatory, enemy: null_army, count: 8, reward: totem }
