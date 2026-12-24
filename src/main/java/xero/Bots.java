@@ -2,6 +2,7 @@ package xero;
 
 import net.citizensnpcs.api.CitizensAPI;
 import net.citizensnpcs.api.npc.*;
+import net.citizensnpcs.api.npc.NPC;
 import net.citizensnpcs.api.trait.trait.Equipment;
 import net.citizensnpcs.trait.SkinTrait;
 import org.bukkit.*;
