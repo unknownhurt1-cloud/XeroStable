@@ -34,6 +34,10 @@ final class Menu {
     private void toggle(String name, boolean on, String hint, Consumer<Player> a) {
         button("<white>" + name.toUpperCase() + (on ? "  <green>✔" : "  <red>✖"), hint, a);
     }
+    /** A button with a small item picture in front of its name. */
+    private void icon(String item, String color, String name, String hint, Consumer<Player> a) {
+        button("<sprite:'minecraft:items':item/" + item + "> <" + color + ">" + name.toUpperCase(), hint, a);
+    }
     private void add(String color, String name, String hint, Consumer<Player> a) {
         button("<" + color + ">" + name.toUpperCase(), hint, a);
     }
@@ -41,7 +45,7 @@ final class Menu {
         button(label, hint, (view, q) -> a.accept(q));
     }
     private void button(String label, String hint, BiConsumer<DialogResponseView, Player> a) {
-        buttons.add(ActionButton.create(text(label), text("<gray>" + hint), 300,
+        buttons.add(ActionButton.create(text(label), text("<gray>" + hint), 190,
                 DialogAction.customClick((view, who) -> {
                     if (who instanceof Player q) Bukkit.getScheduler().runTask(x, () -> {
                         q.playSound(q.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 1.2f);
@@ -57,26 +61,45 @@ final class Menu {
         switch (tab) {
             case "Home" -> {
                 String[][] tabs = {
-                        {"white", "Maps", "Every map, with guard settings"},
-                        {"gold", "Orbitals", "Get orbital rods"},
-                        {"white", "Orbital Settings", "Cannon shapes"},
-                        {"red", "Armies", "Spawn your army"},
-                        {"white", "Kits", "Protagonist and PvP kits"},
-                        {"gold", "Missions", "Story missions"},
-                        {"gray", "Settings", "Stun slam, Totem of Null"}};
-                for (String[] t : tabs) m.add(t[0], t[1], t[2], q -> open(x, q, t[1]));
+                        {"#34d399:#22d3ee", "ender_eye", "Maps", "Every map and its settings"},
+                        {"#fbbf24:#f97316", "fire_charge", "Orbitals", "Get orbital rods"},
+                        {"#fb7185:#c084fc", "amethyst_shard", "Orbital Settings", "Cannon shapes"},
+                        {"#f87171:#ef4444", "netherite_sword", "Armies", "Spawn your army"},
+                        {"#60a5fa:#a78bfa", "netherite_chestplate", "Kits", "Protagonist and PvP kits"},
+                        {"#fde047:#fbbf24", "totem_of_undying", "Missions", "Story missions"},
+                        {"#cbd5e1:#94a3b8", "nether_star", "Settings", "Bots and extras"}};
+                for (String[] t : tabs) m.icon(t[1], "gradient:" + t[0], t[2], t[3], q -> open(x, q, t[2]));
             }
             case "Maps" -> {
                 for (String id : c.getConfigurationSection("maps").getKeys(false))
                     m.add("white", c.getString("maps." + id + ".name"), "Enter or change guards", q -> open(x, q, "map:" + id));
             }
             case "Orbitals" -> {
-                for (String o : XeroStable.ORBITALS)
-                    m.add("gold", o + " orbital", "Get a one-use rod", q -> q.getInventory().addItem(x.orbital(o)));
+                for (String o : XeroStable.ORBITALS) {
+                    String picture = switch (o) {
+                        case "nuke" -> "fire_charge";
+                        case "stab" -> "trident";
+                        case "cannon" -> "blaze_powder";
+                        case "arrow" -> "spectral_arrow";
+                        case "wither" -> "nether_star";
+                        case "wolf" -> "wolf_armor";
+                        case "windcharge" -> "wind_charge";
+                        case "warden" -> "echo_shard";
+                        default -> "ender_pearl";
+                    };
+                    m.icon(picture, "gradient:#fbbf24:#f97316", o, o.equals("pearl") ? "Rains pearls that become Null bots" : "Get a one-use rod",
+                            q -> q.getInventory().addItem(x.orbital(o)));
+                }
             }
             case "Orbital Settings" -> {
-                for (String s : new String[]{"circle", "heart", "square", "star"})
-                    m.add("white", "Shape: " + s, "Cannon pattern", q -> { x.shape.put(q.getUniqueId(), s); q.sendMessage(text("<gold>Shape: " + s)); });
+                for (String s : new String[]{"circle", "heart", "square", "star"}) {
+                    boolean on = s.equals(x.shape.get(p.getUniqueId()));
+                    m.toggle("Shape: " + s, on, "Strike cannon only, one shape at a time", q -> {
+                        if (on) x.shape.remove(q.getUniqueId());
+                        else x.shape.put(q.getUniqueId(), s);
+                        open(x, q, "Orbital Settings");
+                    });
+                }
             }
             case "Armies" -> {
                 for (String a : c.getConfigurationSection("armies").getKeys(false))
@@ -107,6 +130,9 @@ final class Menu {
                 boolean s = c.getBoolean("stun-slam");
                 m.toggle("Stun slam", s, "For mace bots", q -> {
                     c.set("stun-slam", !s); x.saveConfig(); open(x, q, "Settings"); });
+                boolean building = c.getBoolean("bot-building", true);
+                m.toggle("Bot building", building, "Bots mine and place blocks", q -> {
+                    c.set("bot-building", !building); x.saveConfig(); open(x, q, "Settings"); });
                 m.add("gold", "Get Totem of Null", "Freezes null bots when popped", q -> q.getInventory().addItem(x.totem()));
                 m.add("white", "Return to overworld", "Go back to spawn", q -> q.teleport(Bukkit.getWorlds().get(0).getSpawnLocation()));
             }
@@ -139,19 +165,19 @@ final class Menu {
                     w.setDifficulty(mobs ? Difficulty.PEACEFUL : Difficulty.NORMAL); open(x, q, "map:" + id); });
             }
         }
-        if (!tab.equals("Home")) m.add("gray", "Back", "Main menu", q -> open(x, q, "Home"));
+        if (!tab.equals("Home")) m.add("gray", "« Back", "Main menu", q -> open(x, q, "Home"));
 
         List<DialogBody> body = new ArrayList<>();
         if (tab.equals("Home")) {
-            for (Material icon : new Material[]{Material.FISHING_ROD, Material.SHIELD, Material.NETHERITE_SWORD})
+            for (Material icon : new Material[]{Material.NETHERITE_SWORD, Material.MACE, Material.TOTEM_OF_UNDYING})
                 body.add(DialogBody.item(new ItemStack(icon)).build());
-            body.add(DialogBody.plainMessage(text("Select a module. Hover a button to see what it does."), 320));
+            body.add(DialogBody.plainMessage(text("<gray>Pick a module. Hover a button to see what it does."), 320));
         }
-        String heading = "<gold><bold>" + title.toUpperCase();
+        String heading = "<bold><gradient:#a855f7:#22d3ee>✦ " + title.toUpperCase() + " ✦";
         p.showDialog(Dialog.create(f -> f.empty()
                 .base(DialogBase.builder(text(heading)).body(body).inputs(m.inputs).canCloseWithEscape(true).build())
                 .type(DialogType.multiAction(m.buttons)
-                        .exitAction(ActionButton.create(text("<gray>EXIT"), null, 300, null))
-                        .columns(1).build())));
+                        .exitAction(ActionButton.create(text("<red>✖ CLOSE"), null, 190, null))
+                        .columns(2).build())));
     }
 }

@@ -21,6 +21,37 @@ final class Bots {
     final Map<UUID, Bot> all = new LinkedHashMap<>();   // keyed by NPC id
     Bots(XeroStable p) { plugin = p; }
 
+    private static final String[] WORDS = {"Nova","River","Frost","Hawk","Blizzard","Zodiac","Moth","Abyss","Astral","Fuel",
+            "Night","Cheat","Ember","Wolf","Vortex","Lunar","Pixel","Raven","Toxic","Drift","Echo","Flux","Venom","Comet",
+            "Static","Orbit","Shade","Crystal","Rogue","Tempo","Viper","Haze"};
+    private static final Set<String> PLACEHOLDERS = Set.of("Cinder_Captain", "Law_Captain", "Mafia_Boss", "Null_Leader");
+    private static final String LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+
+    /** Null bots get random strings; everyone else gets a gamer-style username (16 characters at most). */
+    String name(String army) {
+        var random = ThreadLocalRandom.current();
+        if (army.equals("null_army")) {
+            StringBuilder out = new StringBuilder();
+            for (int i = random.nextInt(8, 13); i > 0; i--) out.append(LETTERS.charAt(random.nextInt(LETTERS.length())));
+            return out.toString();
+        }
+        String one = WORDS[random.nextInt(WORDS.length)], two = WORDS[random.nextInt(WORDS.length)];
+        String low = one.toLowerCase();
+        int number = random.nextInt(10, 100);
+        String out = switch (random.nextInt(9)) {
+            case 0 -> one + two;
+            case 1 -> one + "x" + two + "Vx";
+            case 2 -> low + two.toLowerCase() + number;
+            case 3 -> "x" + one + two + "x";
+            case 4 -> one + "_" + two.toLowerCase();
+            case 5 -> "its" + one + number;
+            case 6 -> low + "MC" + number;
+            case 7 -> "Not" + one;
+            default -> low + "_" + number;
+        };
+        return out.length() > 16 ? out.substring(0, 16) : out;   // Minecraft names are at most 16 characters
+    }
+
     Bot of(Entity e) {
         NPC n = e == null ? null : registry.getNPC(e);
         return n == null ? null : all.get(n.getUniqueId());
@@ -46,14 +77,14 @@ final class Bots {
     void army(Player p, String army, int size) {
         clear(p.getUniqueId());
         List<String> members = plugin.getConfig().getStringList("armies." + army + ".members");
-        String prefix = plugin.getConfig().getString("armies." + army + ".prefix", army);
         Location origin = p.getLocation();
         new BukkitRunnable() {
             int i;
             public void run() {
                 for (int n = 0; n < 5 && i < size; n++, i++) {
                     String[] m = i < members.size() ? members.get(i).split(":")
-                            : new String[]{prefix + "_" + i, i % 4 == 0 ? "mace" : i % 4 == 1 ? "axe" : i % 4 == 2 ? "cart" : "sword"};
+                            : new String[]{name(army), i % 4 == 0 ? "mace" : i % 4 == 1 ? "axe" : i % 4 == 2 ? "cart" : "sword"};
+                    if (PLACEHOLDERS.contains(m[0])) m[0] = name(army);
                     spawn(m[0], army, m[1], p.getUniqueId(), false,
                             origin.clone().add(i % 20 - 10, 0, 2 + i / 20)).follow = true;
                 }
@@ -62,26 +93,61 @@ final class Bots {
         }.runTaskTimer(plugin, 1, 2);
     }
 
+    /** Gives any piece of gear a set of strong enchantments. */
+    static ItemStack enchant(ItemStack i) {
+        String type = i.getType().name();
+        if (type.endsWith("_SWORD")) add(i, Enchantment.SHARPNESS, 5, Enchantment.SMITE, 5, Enchantment.BANE_OF_ARTHROPODS, 5,
+                Enchantment.FIRE_ASPECT, 2, Enchantment.KNOCKBACK, 2, Enchantment.SWEEPING_EDGE, 3, Enchantment.LOOTING, 3);
+        else if (type.endsWith("_PICKAXE")) add(i, Enchantment.EFFICIENCY, 5, Enchantment.FORTUNE, 3, Enchantment.SHARPNESS, 5);
+        else if (type.endsWith("_AXE")) add(i, Enchantment.SHARPNESS, 5, Enchantment.SMITE, 5, Enchantment.EFFICIENCY, 5,
+                Enchantment.FORTUNE, 3, Enchantment.FIRE_ASPECT, 2);
+        else if (type.equals("MACE")) add(i, Enchantment.DENSITY, 5, Enchantment.BREACH, 4, Enchantment.WIND_BURST, 3,
+                Enchantment.SMITE, 5, Enchantment.FIRE_ASPECT, 2);
+        else if (type.equals("BOW")) add(i, Enchantment.POWER, 5, Enchantment.PUNCH, 2, Enchantment.FLAME, 1,
+                Enchantment.INFINITY, 1);
+        else if (type.endsWith("_HELMET")) { protect(i); add(i, Enchantment.RESPIRATION, 3, Enchantment.AQUA_AFFINITY, 1); }
+        else if (type.endsWith("_CHESTPLATE")) protect(i);
+        else if (type.endsWith("_LEGGINGS")) { protect(i); add(i, Enchantment.SWIFT_SNEAK, 3); }
+        else if (type.endsWith("_BOOTS")) { protect(i); add(i, Enchantment.FEATHER_FALLING, 4, Enchantment.DEPTH_STRIDER, 3,
+                Enchantment.SOUL_SPEED, 3); }
+        else if (!type.equals("SHIELD")) return i;
+        add(i, Enchantment.UNBREAKING, 3, Enchantment.MENDING, 1);
+        return i;
+    }
+    private static void protect(ItemStack i) {
+        add(i, Enchantment.PROTECTION, 4, Enchantment.BLAST_PROTECTION, 4, Enchantment.FIRE_PROTECTION, 4,
+                Enchantment.PROJECTILE_PROTECTION, 4, Enchantment.THORNS, 3);
+    }
+    private static void add(ItemStack i, Object... pairs) {
+        for (int n = 0; n < pairs.length; n += 2) i.addUnsafeEnchantment((Enchantment) pairs[n], (Integer) pairs[n + 1]);
+    }
+
     ItemStack shield(String army) {
         ItemStack s = new ItemStack(Material.SHIELD);
         ShieldMeta m = (ShieldMeta) s.getItemMeta();
         m.setBaseColor(DyeColor.valueOf(plugin.getConfig().getString("armies." + army + ".color", "WHITE")));
         s.setItemMeta(m);
-        return s;
+        return enchant(s);
     }
 
     List<ItemStack> kit(String name) {
         List<ItemStack> out = new ArrayList<>();
         for (String s : plugin.getConfig().getStringList("kits." + name)) {
             Material m = Material.matchMaterial(s);
-            if (m != null) out.add(new ItemStack(m, m.getMaxStackSize() == 1 ? 1 : 16));
+            if (m != null) out.add(enchant(new ItemStack(m, m.getMaxStackSize() == 1 ? 1 : 16)));
         }
         return out;
     }
 
     static ItemStack armor(Material m) {
-        ItemStack i = new ItemStack(m);
-        i.addUnsafeEnchantment(Enchantment.PROTECTION, 4);
+        return enchant(new ItemStack(m));
+    }
+
+    private static ItemStack black(Material m) {
+        ItemStack i = armor(m);
+        var meta = (org.bukkit.inventory.meta.LeatherArmorMeta) i.getItemMeta();
+        meta.setColor(Color.BLACK);
+        i.setItemMeta(meta);
         return i;
     }
 
@@ -90,6 +156,12 @@ final class Bots {
         List<ItemStack> k = kit(b.kit);
         if (!k.isEmpty()) e.set(Equipment.EquipmentSlot.HAND, k.get(0));
         e.set(Equipment.EquipmentSlot.OFF_HAND, shield(b.army));
+        if (b.army.equals("null_army")) {
+            e.set(Equipment.EquipmentSlot.CHESTPLATE, black(Material.LEATHER_CHESTPLATE));
+            e.set(Equipment.EquipmentSlot.LEGGINGS, black(Material.LEATHER_LEGGINGS));
+            e.set(Equipment.EquipmentSlot.BOOTS, black(Material.LEATHER_BOOTS));
+            return;
+        }
         e.set(Equipment.EquipmentSlot.HELMET, armor(Material.NETHERITE_HELMET));
         e.set(Equipment.EquipmentSlot.CHESTPLATE, armor(Material.NETHERITE_CHESTPLATE));
         e.set(Equipment.EquipmentSlot.LEGGINGS, armor(Material.NETHERITE_LEGGINGS));
@@ -97,7 +169,7 @@ final class Bots {
     }
 
     private void hold(Bot b, Material m) {
-        b.npc.getOrAddTrait(Equipment.class).set(Equipment.EquipmentSlot.HAND, new ItemStack(m));
+        b.npc.getOrAddTrait(Equipment.class).set(Equipment.EquipmentSlot.HAND, enchant(new ItemStack(m)));
     }
 
     void clear(UUID owner) {
@@ -185,6 +257,11 @@ final class Bots {
                             && !b.army.equals(plugin.armyOf.get(p.getUniqueId()))
                             && p.getLocation().distanceSquared(me.getLocation()) < 256)
                     .map(p -> (LivingEntity) p).toList());
+            if (b.target instanceof Player victim && of(victim) == null
+                    && (victim.getGameMode() == GameMode.CREATIVE || victim.getGameMode() == GameMode.SPECTATOR)) {
+                b.target = null;
+                b.npc.getNavigator().cancelNavigation();
+            }
             if (b.target != null) fight(b, me, b.target);
             else if (b.follow && b.owner != null) {
                 Player p = Bukkit.getPlayer(b.owner);
@@ -213,8 +290,59 @@ final class Bots {
         return best;
     }
 
+    private final Map<UUID, Location> lastSpot = new HashMap<>();
+
+    /** Pillars up to a higher target; when stuck, digs through walls or bridges gaps. */
+    private boolean build(Bot b, LivingEntity me, LivingEntity t) {
+        Location now = me.getLocation(), goal = t.getLocation();
+        Location last = lastSpot.put(b.npc.getUniqueId(), now);
+        double dx = goal.getX() - now.getX(), dz = goal.getZ() - now.getZ(), flat = Math.hypot(dx, dz);
+        if (goal.getY() - now.getY() > 2 && flat < 4) {
+            var feet = now.getBlock();
+            var above = feet.getRelative(0, 2, 0);
+            if (!above.isPassable()) dig(b, me, above);
+            else if (feet.isReplaceable() && !feet.getRelative(0, -1, 0).isPassable()) {
+                b.npc.teleport(now.clone().add(0, 1.05, 0), org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+                place(b, me, feet);
+            }
+            return true;
+        }
+        if (last == null || last.getWorld() != now.getWorld() || last.distanceSquared(now) > 0.25 || flat < 3) return false;
+        var face = Math.abs(dx) > Math.abs(dz)
+                ? (dx > 0 ? org.bukkit.block.BlockFace.EAST : org.bukkit.block.BlockFace.WEST)
+                : (dz > 0 ? org.bukkit.block.BlockFace.SOUTH : org.bukkit.block.BlockFace.NORTH);
+        var ahead = now.getBlock().getRelative(face);
+        var head = ahead.getRelative(0, 1, 0);
+        var floor = ahead.getRelative(0, -1, 0);
+        if (!head.isPassable()) dig(b, me, head);
+        else if (!ahead.isPassable()) dig(b, me, ahead);
+        else if (floor.isReplaceable()) place(b, me, floor);
+        else return false;
+        return true;
+    }
+
+    private void dig(Bot b, LivingEntity me, org.bukkit.block.Block block) {
+        float hardness = block.getType().getHardness();
+        if (hardness < 0 || hardness >= 50 || block.getState() instanceof InventoryHolder) return;   // no bedrock, obsidian, chests
+        hold(b, Material.NETHERITE_PICKAXE);
+        me.swingMainHand();
+        block.getWorld().playEffect(block.getLocation(), Effect.STEP_SOUND, block.getType());
+        block.setType(Material.AIR);
+    }
+
+    private void place(Bot b, LivingEntity me, org.bukkit.block.Block block) {
+        hold(b, Material.COBBLESTONE);
+        me.swingMainHand();
+        block.setType(Material.COBBLESTONE);
+        block.getWorld().playSound(block.getLocation(), Sound.BLOCK_STONE_PLACE, 1, 1);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {   // bot blocks vanish after 30 seconds
+            if (block.getType() == Material.COBBLESTONE) block.setType(Material.AIR);
+        }, 600);
+    }
+
     private void fight(Bot b, LivingEntity me, LivingEntity t) {
         chase(b, t, true);
+        if (plugin.getConfig().getBoolean("bot-building", true) && build(b, me, t)) return;
         if (me.getLocation().getBlock().getType() == Material.COBWEB) me.getLocation().getBlock().setType(Material.AIR);
         double d = me.getLocation().distance(t.getLocation());
         var max = me.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
@@ -227,6 +355,8 @@ final class Bots {
         if (d > 3 && d < 8) me.startUsingItem(EquipmentSlot.OFF_HAND); else me.clearActiveItem();
         if (b.cooldown > 0) return;
         List<String> kit = plugin.getConfig().getStringList("kits." + b.kit);
+        Material weapon = kit.isEmpty() ? null : Material.matchMaterial(kit.get(0));
+        if (d < 4 && weapon != null) hold(b, weapon);
         int r = ThreadLocalRandom.current().nextInt(100);
         if (d > 16 && kit.contains("ENDER_PEARL")) {
             var pearl = me.launchProjectile(EnderPearl.class);

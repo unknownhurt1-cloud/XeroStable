@@ -16,11 +16,13 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 import java.util.*;
 
 public final class XeroStable extends JavaPlugin implements Listener {
-    static final String[] ORBITALS = {"nuke", "stab", "cannon", "wolf", "windcharge", "warden", "pearl"};
+    static final String[] ORBITALS = {"nuke", "stab", "cannon", "arrow", "wither", "wolf", "windcharge", "warden", "pearl"};
     final Map<UUID, String> armyOf = new HashMap<>(), shape = new HashMap<>();
     final Map<UUID, Integer> size = new HashMap<>();
     final Set<String> guards = new HashSet<>();
@@ -45,7 +47,14 @@ public final class XeroStable extends JavaPlugin implements Listener {
         if (!(s instanceof Player p)) return true;
         if (!p.hasPermission("xero.use") && !p.isOp()) { p.sendMessage("Operators only."); return true; }
         switch (c.getName()) {
-            case "xero" -> Menu.open(this, p, "Home");
+            case "xero" -> {
+                if (a.length == 2 && a[0].equalsIgnoreCase("nullskin")) {   // /xero nullskin <username>
+                    getConfig().set("armies.null_army.skin", a[1]);
+                    getConfig().set("armies.null_army.skin-value", "");
+                    saveConfig();
+                    p.sendMessage("Null bots will use the skin of " + a[1] + ". Spawn them again.");
+                } else Menu.open(this, p, "Home");
+            }
             case "line" -> {
                 int n = 1;
                 try { if (a.length > 0) n = Integer.parseInt(a[0]); } catch (NumberFormatException ignored) { }
@@ -53,7 +62,11 @@ public final class XeroStable extends JavaPlugin implements Listener {
             }
             case "follow" -> {
                 bots.formation.remove(p.getUniqueId());
-                mine(p).forEach(b -> { b.follow = true; b.enemy = null; b.target = null; });
+                boolean stop = a.length > 0 && a[0].equalsIgnoreCase("stop");   // /follow stop: stay where you are
+                mine(p).forEach(b -> {
+                    b.follow = !stop; b.enemy = null; b.target = null;
+                    b.npc.getNavigator().cancelNavigation();
+                });
             }
             case "fight" -> {
                 if (a.length == 0) { p.sendMessage("/fight <army|stop>: " + getConfig().getConfigurationSection("armies").getKeys(false)); break; }
@@ -62,7 +75,7 @@ public final class XeroStable extends JavaPlugin implements Listener {
                 if (bots.all.values().stream().noneMatch(b -> b.army.equals(a[0]))) {
                     int count = mine(p).size();
                     for (int i = 0; i < count; i++)
-                        bots.spawn(a[0] + "_" + i, a[0], i % 2 == 0 ? "sword" : "axe", null, false,
+                        bots.spawn(bots.name(a[0]), a[0], i % 2 == 0 ? "sword" : "axe", null, false,
                                 p.getLocation().add(i % 20 - 10, 0, 20 + i / 20));
                 }
                 String own = armyOf.get(p.getUniqueId());
@@ -103,11 +116,32 @@ public final class XeroStable extends JavaPlugin implements Listener {
     }
     ItemStack totem() { return tagged(Material.TOTEM_OF_UNDYING, "totem", "null", "Totem of Null"); }
 
+    private ItemStack kitItem(ItemStack i, String kit) {
+        var meta = i.getItemMeta();
+        meta.getPersistentDataContainer().set(new NamespacedKey(this, "kit"), PersistentDataType.STRING, kit);
+        i.setItemMeta(meta);
+        return i;
+    }
+
     void giveKit(Player p, String kit) {
-        p.getInventory().addItem(bots.kit(kit).toArray(new ItemStack[0]));
-        p.getInventory().addItem(Bots.armor(Material.NETHERITE_HELMET), Bots.armor(Material.NETHERITE_CHESTPLATE),
-                Bots.armor(Material.NETHERITE_LEGGINGS), Bots.armor(Material.NETHERITE_BOOTS),
-                new ItemStack(Material.NETHERITE_PICKAXE));
+        var inv = p.getInventory();
+        for (int slot = 0; slot < inv.getSize(); slot++)          // take away the previous kit (armor and offhand too)
+            if (tag(inv.getItem(slot), "kit") != null) inv.setItem(slot, null);
+        List<ItemStack> old = new ArrayList<>(Arrays.asList(inv.getArmorContents()));
+        old.add(inv.getItemInOffHand());
+        inv.setHelmet(kitItem(Bots.armor(Material.NETHERITE_HELMET), kit));        // worn straight away
+        inv.setChestplate(kitItem(Bots.armor(Material.NETHERITE_CHESTPLATE), kit));
+        inv.setLeggings(kitItem(Bots.armor(Material.NETHERITE_LEGGINGS), kit));
+        inv.setBoots(kitItem(Bots.armor(Material.NETHERITE_BOOTS), kit));
+        String army = armyOf.get(p.getUniqueId());
+        inv.setItemInOffHand(kitItem(army == null ? Bots.enchant(new ItemStack(Material.SHIELD)) : bots.shield(army), kit));
+        List<ItemStack> items = new ArrayList<>(bots.kit(kit));
+        items.add(Bots.enchant(new ItemStack(Material.NETHERITE_PICKAXE)));
+        if (items.stream().anyMatch(i -> i.getType() == Material.BOW)) items.add(new ItemStack(Material.ARROW));
+        items.forEach(i -> kitItem(i, kit));                       // mark them so the next kit can remove them
+        for (ItemStack i : old) if (i != null && !i.getType().isAir()) items.add(i);   // keep what you had on
+        inv.addItem(items.toArray(new ItemStack[0])).values()
+                .forEach(i -> p.getWorld().dropItem(p.getLocation(), i));
     }
 
     // ---------- worlds, maps, guards, missions ----------
@@ -152,7 +186,7 @@ public final class XeroStable extends JavaPlugin implements Listener {
         guardTasks.put(map, getServer().getScheduler().runTaskTimer(this, () -> {
             for (int n = 0; n < 4 && i[0] < total; n++, i[0]++) {
                 double angle = i[0] * 2 * Math.PI / 32, radius = 12 + 3 * (i[0] / 32);   // rings of 32
-                bots.spawn(army + "_G" + i[0], army, i[0] % 2 == 0 ? "sword" : "axe", null, true,
+                bots.spawn(bots.name(army), army, i[0] % 2 == 0 ? "sword" : "axe", null, true,
                         s.clone().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius))
                         .npc.data().set("map", tagName);
             }
@@ -168,7 +202,7 @@ public final class XeroStable extends JavaPlugin implements Listener {
         String enemy = getConfig().getString(base + "enemy");
         Set<UUID> set = new HashSet<>();
         for (int i = 0; i < getConfig().getInt(base + "count"); i++) {
-            Bot b = bots.spawn(enemy + "_M" + i, enemy, "sword", null, false, s.clone().add(i - 4, 0, 18));
+            Bot b = bots.spawn(bots.name(enemy), enemy, "sword", null, false, s.clone().add(i - 4, 0, 18));
             b.target = p;
             set.add(b.npc.getUniqueId());
         }
@@ -183,8 +217,8 @@ public final class XeroStable extends JavaPlugin implements Listener {
         if (!getConfig().getBoolean("maps." + e.getLocation().getWorld().getName() + ".explosions", true)) e.blockList().clear();
     }
 
-    @EventHandler void swap(PlayerSwapHandItemsEvent e) {   // swap-hands key (bind it to X) opens the menu
-        if (e.getPlayer().isOp()) { e.setCancelled(true); Menu.open(this, e.getPlayer(), "Home"); }
+    @EventHandler void swap(PlayerSwapHandItemsEvent e) {   // Sneak + swap-hands opens the menu; the key alone swaps as normal
+        if (e.getPlayer().isSneaking() && e.getPlayer().isOp()) { e.setCancelled(true); Menu.open(this, e.getPlayer(), "Home"); }
     }
 
     @EventHandler void dead(NPCDeathEvent e) {
@@ -303,59 +337,167 @@ public final class XeroStable extends JavaPlugin implements Listener {
     }
 
     // ---------- orbitals ----------
+    private final Set<UUID> noFall = new HashSet<>();   // wolves and wardens dropped from the sky
+
     @EventHandler void use(PlayerInteractEvent e) {
         if (!e.getAction().isRightClick()) return;
         String type = tag(e.getItem(), "orbital");
         if (type == null) return;
         e.setCancelled(true);
         Player p = e.getPlayer();
-        Block hit = p.getTargetBlockExact(150);
-        if (hit == null) { p.sendMessage("Aim at a block."); return; }
+        Block hit = p.getTargetBlockExact(200);
+        if (hit == null && !type.equals("windcharge")) { p.sendMessage("Aim at a block."); return; }
+        Location target = type.equals("windcharge") ? p.getLocation() : hit.getLocation().add(0.5, 1, 0.5);
         e.getItem().setAmount(0);
         p.playSound(p.getLocation(), Sound.ENTITY_ITEM_BREAK, 1, 1);
-        fire(p, type, hit.getLocation().add(0.5, 1, 0.5));
+        // warning beam, then the shot
+        target.getWorld().playSound(target, Sound.BLOCK_BEACON_ACTIVATE, 4, 1.5f);
+        for (int y = 0; y < 60; y++) target.getWorld().spawnParticle(Particle.END_ROD, target.clone().add(0, y, 0), 3, 0.1, 0.3, 0.1, 0);
+        getServer().getScheduler().runTaskLater(this, () -> fire(p, type, target), 20);
     }
 
-    private void tnt(Location l, int fuse) { l.getWorld().spawn(l, TNTPrimed.class).setFuseTicks(fuse); }
+    private void tnt(Location l, int fuse) {
+        TNTPrimed t = l.getWorld().spawn(l, TNTPrimed.class);
+        t.setFuseTicks(fuse);
+        t.setVelocity(new org.bukkit.util.Vector());
+    }
+
+    private Location around(Location t, double spread, double height) {
+        return t.clone().add(Math.random() * spread * 2 - spread, height + Math.random() * 4, Math.random() * spread * 2 - spread);
+    }
 
     private void fire(Player p, String type, Location t) {
         World w = t.getWorld();
+        var down = new org.bukkit.util.Vector(0, -1, 0);
+        List<LivingEntity> victims = w.getNearbyLivingEntities(t, 30).stream()
+                .filter(v -> v != p && !(v instanceof Wolf) && !(v instanceof Warden))
+                .filter(v -> bots.of(v) == null || !p.getUniqueId().equals(bots.of(v).owner)).toList();
         switch (type) {
-            case "nuke" -> {
-                for (int ring = 0; ring <= 5; ring++)
-                    for (int i = 0; i < Math.max(1, ring * 10); i++) {
-                        double a = 2 * Math.PI * i / Math.max(1, ring * 10);
-                        tnt(t.clone().add(Math.cos(a) * ring * 5, 30, Math.sin(a) * ring * 5), 60);
+            case "nuke" -> {   // one centre TNT and six rings, all dropping together
+                tnt(t.clone().add(0, 45, 0), 75);
+                for (int ring = 1; ring <= 6; ring++)
+                    for (int i = 0; i < ring * 8; i++) {
+                        double a = 2 * Math.PI * i / (ring * 8);
+                        tnt(t.clone().add(Math.cos(a) * ring * 5, 45, Math.sin(a) * ring * 5), 75);
                     }
             }
-            case "stab" -> { for (double y = t.getY(); y > Math.max(w.getMinHeight(), t.getY() - 80); y -= 3) { Location l = t.clone(); l.setY(y); tnt(l, 20); } }
-            case "cannon" -> {
-                String s = shape.getOrDefault(p.getUniqueId(), "circle");
-                for (int i = 0; i < 80; i++) {
-                    double a = 2 * Math.PI * i / 80, x, z;
-                    switch (s) {
-                        case "heart" -> { x = 16 * Math.pow(Math.sin(a), 3); z = -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)); }
-                        case "square" -> { double k = 14 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))); x = k * Math.cos(a); z = k * Math.sin(a); }
-                        case "star" -> { double r = 12 + 6 * Math.cos(5 * a); x = r * Math.cos(a); z = r * Math.sin(a); }
-                        default -> { x = 15 * Math.cos(a); z = 15 * Math.sin(a); }
-                    }
-                    tnt(t.clone().add(x, 30, z), 60);
-                }
-            }
-            case "wolf" -> {
-                for (int i = 0; i < 30; i++) {
-                    Wolf wolf = w.spawn(t.clone().add(Math.random() * 8 - 4, 1, Math.random() * 8 - 4), Wolf.class);
+            case "stab" -> stab(t);
+            case "cannon" -> cannon(p, t);
+            case "arrow" -> { for (int i = 0; i < 300; i++) w.spawnArrow(around(t, 10, 30), down, 2.5f, 2f).setShooter(p); }
+            case "wither" -> { for (int i = 0; i < 40; i++) w.spawn(around(t, 10, 25), WitherSkull.class).setDirection(down); }
+            case "wolf" -> {   // 100 armoured wolves with strength and speed
+                for (int i = 0; i < 100; i++) {
+                    Wolf wolf = w.spawn(around(t, 9, 25), Wolf.class);
                     wolf.setOwner(p);
-                    w.getNearbyLivingEntities(t, 20).stream().filter(v -> v != p && !(v instanceof Wolf)).findAny().ifPresent(wolf::setTarget);
+                    wolf.getEquipment().setItem(org.bukkit.inventory.EquipmentSlot.BODY, new ItemStack(Material.WOLF_ARMOR));
+                    wolf.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, PotionEffect.INFINITE_DURATION, 1));
+                    wolf.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, PotionEffect.INFINITE_DURATION, 1));
+                    noFall.add(wolf.getUniqueId());
+                    if (!victims.isEmpty()) wolf.setTarget(victims.get(i % victims.size()));
                 }
             }
-            case "windcharge" -> { for (int i = 0; i < 60; i++) w.spawn(t.clone().add(Math.random() * 10 - 5, 15 + Math.random() * 5, Math.random() * 10 - 5), WindCharge.class)
-                    .setVelocity(new org.bukkit.util.Vector(0, -1.5, 0)); }
-            case "warden" -> { for (int i = 0; i < 5; i++) w.spawn(t.clone().add(i * 2 - 4, 0, 0), Warden.class); }
-            case "pearl" -> {   // drops your army on the target
-                mine(p).forEach(b -> b.npc.teleport(t.clone().add(Math.random() * 10 - 5, 0, Math.random() * 10 - 5), PlayerTeleportEvent.TeleportCause.PLUGIN));
-                p.teleport(t.clone().setDirection(p.getLocation().getDirection()));
+            case "windcharge" -> {   // waves of wind charges falling in rings around you
+                for (int wave = 0; wave < 4; wave++)
+                    getServer().getScheduler().runTaskLater(this, () -> {
+                        for (int radius : new int[]{5, 8, 11})
+                            for (int i = 0; i < radius * 8; i++) {
+                                double a = 2 * Math.PI * i / (radius * 8);
+                                w.spawn(p.getLocation().add(Math.cos(a) * radius, 14, Math.sin(a) * radius), WindCharge.class)
+                                        .setVelocity(new org.bukkit.util.Vector(0, -1.2, 0));
+                            }
+                    }, wave * 8L);
+            }
+            case "warden" -> {
+                for (int i = 0; i < 20; i++) {   // 20 wardens falling from high in the sky
+                    Warden warden = w.spawn(around(t, 10, 40), Warden.class);
+                    noFall.add(warden.getUniqueId());
+                    if (!victims.isEmpty()) warden.setAnger(victims.get(i % victims.size()), 150);
+                }
+            }
+            case "pearl" -> {   // pearls rain down; a Null bot appears where each one lands
+                for (int i = 0; i < 40; i++) {
+                    EnderPearl pearl = w.spawn(around(t, 14, 25 + Math.random() * 25), EnderPearl.class);
+                    pearl.getPersistentDataContainer().set(new NamespacedKey(this, "nullpearl"),
+                            PersistentDataType.STRING, p.getUniqueId().toString());
+                    pearl.setVelocity(down.clone().multiply(0.4));
+                }
             }
         }
+    }
+
+    /** The strike cannon drops TNT in the shape switched on in Orbital Settings, turned to face you. */
+    private void cannon(Player p, Location t) {
+        String s = shape.get(p.getUniqueId());
+        if (s == null) {   // no shape switched on: one tight cluster
+            for (int i = 0; i < 12; i++) tnt(t.clone().add(0, 30 + i, 0), 62);
+            return;
+        }
+        var forward = p.getLocation().getDirection().setY(0).normalize();
+        var right = new org.bukkit.util.Vector(-forward.getZ(), 0, forward.getX());
+        for (int i = 0; i < 100; i++) {
+            double a = 2 * Math.PI * i / 100, x, y;   // y points away from you
+            switch (s) {
+                case "heart" -> { x = 16 * Math.pow(Math.sin(a), 3); y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a); }
+                case "square" -> { double k = 14 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))); x = k * Math.cos(a); y = k * Math.sin(a); }
+                case "star" -> { double r = 12 + 6 * Math.cos(5 * a); x = r * Math.sin(a); y = r * Math.cos(a); }
+                default -> { x = 15 * Math.cos(a); y = 15 * Math.sin(a); }
+            }
+            tnt(t.clone().add(right.clone().multiply(x)).add(forward.clone().multiply(y)).add(0, 30, 0), 62);
+        }
+    }
+
+    /** A tall column of TNT falls from the sky, then explodes all the way from the surface down to bedrock. */
+    private void stab(Location t) {
+        World w = t.getWorld();
+        List<TNTPrimed> falling = new ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            TNTPrimed bomb = w.spawn(t.clone().add(0, 40 + i, 0), TNTPrimed.class);
+            bomb.setVelocity(new org.bukkit.util.Vector());
+            bomb.setFuseTicks(400);
+            falling.add(bomb);
+        }
+        new org.bukkit.scheduler.BukkitRunnable() {
+            int ticks;
+            double y = Double.NaN;   // set once the column has landed
+            public void run() {
+                if (Double.isNaN(y)) {
+                    TNTPrimed first = falling.get(0);
+                    if (++ticks < 150 && first.isValid() && !first.isOnGround() && first.getLocation().getY() > t.getY() + 0.5) return;
+                    falling.forEach(Entity::remove);
+                    y = t.getY();
+                    double depth = t.getY() - w.getMinHeight();
+                    Location middle = t.clone().subtract(0, depth / 2, 0);
+                    w.getNearbyLivingEntities(middle, 4, depth / 2 + 4, 4).forEach(v -> v.damage(200));   // deadly direct hit
+                }
+                boolean breaks = getConfig().getBoolean("maps." + w.getName() + ".explosions", true);
+                for (int n = 0; n < 6 && y > w.getMinHeight(); n++, y -= 2) {
+                    Location l = t.clone();
+                    l.setY(y);
+                    w.createExplosion(l, 6f, false, breaks);
+                }
+                if (y <= w.getMinHeight()) cancel();
+            }
+        }.runTaskTimer(this, 1, 1);
+    }
+
+    @EventHandler void pearlLands(ProjectileHitEvent e) {
+        if (!(e.getEntity() instanceof EnderPearl pearl)) return;
+        String owner = pearl.getPersistentDataContainer().get(new NamespacedKey(this, "nullpearl"), PersistentDataType.STRING);
+        if (owner == null) return;
+        e.setCancelled(true);
+        Location at = pearl.getLocation();
+        if (e.getHitBlock() != null) at = e.getHitBlock().getLocation().add(0.5, 1, 0.5);
+        pearl.remove();
+        if (bots.all.size() >= 1000) return;
+        at.getWorld().spawnParticle(Particle.PORTAL, at, 40, 0.3, 0.8, 0.3);
+        Bot bot = bots.spawn(bots.name("null_army"), "null_army", Math.random() < 0.5 ? "sword" : "mace",
+                UUID.fromString(owner), false, at);
+        at.getWorld().getNearbyLivingEntities(at, 25).stream()
+                .filter(v -> !v.getUniqueId().toString().equals(owner) && bots.of(v) == null && !(v instanceof Wolf))
+                .findFirst().ifPresent(v -> bot.target = v);
+    }
+
+    @EventHandler void softLanding(EntityDamageEvent e) {
+        if (e.getCause() == EntityDamageEvent.DamageCause.FALL && noFall.contains(e.getEntity().getUniqueId())) e.setCancelled(true);
     }
 }
