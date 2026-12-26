@@ -1,86 +1,157 @@
 package xero;
 
+import io.papermc.paper.dialog.Dialog;
+import io.papermc.paper.dialog.DialogResponseView;
+import io.papermc.paper.registry.data.dialog.input.DialogInput;
+import java.util.function.BiConsumer;
+import io.papermc.paper.registry.data.dialog.ActionButton;
+import io.papermc.paper.registry.data.dialog.DialogBase;
+import io.papermc.paper.registry.data.dialog.action.DialogAction;
+import io.papermc.paper.registry.data.dialog.body.DialogBody;
+import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickCallback;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.*;
+import org.bukkit.inventory.ItemStack;
 import java.util.*;
 import java.util.function.Consumer;
 
-final class Menu implements InventoryHolder {
-    final Map<Integer, Consumer<Player>> actions = new HashMap<>();
-    private final Inventory inv;
-    private int next = 9;
-    private Menu(String title) { inv = Bukkit.createInventory(this, 54, Component.text(title)); }
-    public Inventory getInventory() { return inv; }
+final class Menu {
+    private final XeroStable x;
+    private final List<ActionButton> buttons = new ArrayList<>();
+    private final List<DialogInput> inputs = new ArrayList<>();
+    private Menu(XeroStable x) { this.x = x; }
 
-    private void put(int slot, Material m, String name, Consumer<Player> a) {
-        ItemStack i = new ItemStack(m);
-        var meta = i.getItemMeta();
-        meta.displayName(Component.text(name));
-        i.setItemMeta(meta);
-        inv.setItem(slot, i);
-        actions.put(slot, a);
+    private void slider(String label, int max, int now) {
+        inputs.add(DialogInput.numberRange("amount", text(label), 1f, (float) max)
+                .step(1f).initial((float) Math.max(1, Math.min(max, now))).width(300).build());
     }
-    private void add(Material m, String name, Consumer<Player> a) { if (next < 54) put(next++, m, name, a); }
+
+    private static Component text(String s) { return MiniMessage.miniMessage().deserialize(s); }
+
+    private void toggle(String name, boolean on, String hint, Consumer<Player> a) {
+        button("<white>" + name.toUpperCase() + (on ? "  <green>✔" : "  <red>✖"), hint, a);
+    }
+    private void add(String color, String name, String hint, Consumer<Player> a) {
+        button("<" + color + ">" + name.toUpperCase(), hint, a);
+    }
+    private void button(String label, String hint, Consumer<Player> a) {
+        button(label, hint, (view, q) -> a.accept(q));
+    }
+    private void button(String label, String hint, BiConsumer<DialogResponseView, Player> a) {
+        buttons.add(ActionButton.create(text(label), text("<gray>" + hint), 300,
+                DialogAction.customClick((view, who) -> {
+                    if (who instanceof Player q) Bukkit.getScheduler().runTask(x, () -> {
+                        q.playSound(q.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 1.2f);
+                        a.accept(view, q);
+                    });
+                }, ClickCallback.Options.builder().uses(1).build())));
+    }
 
     static void open(XeroStable x, Player p, String tab) {
-        Menu m = new Menu("Xero Stable - " + tab);
-        String[] tabs = {"Maps", "Orbitals", "Orbital Settings", "Armies", "Kits", "Missions", "Settings"};
-        Material[] icons = {Material.FILLED_MAP, Material.FISHING_ROD, Material.COMPARATOR, Material.SHIELD,
-                Material.CHEST, Material.WRITABLE_BOOK, Material.REDSTONE};
-        for (int i = 0; i < tabs.length; i++) { String t = tabs[i]; m.put(i, icons[i], t, q -> open(x, q, t)); }
         var c = x.getConfig();
+        Menu m = new Menu(x);
+        String title = tab.equals("Home") ? "XERO MENU" : tab.startsWith("map:") ? c.getString("maps." + tab.substring(4) + ".name") : tab;
         switch (tab) {
+            case "Home" -> {
+                String[][] tabs = {
+                        {"white", "Maps", "Every map, with guard settings"},
+                        {"gold", "Orbitals", "Get orbital rods"},
+                        {"white", "Orbital Settings", "Cannon shapes"},
+                        {"red", "Armies", "Spawn your army"},
+                        {"white", "Kits", "Protagonist and PvP kits"},
+                        {"gold", "Missions", "Story missions"},
+                        {"gray", "Settings", "Stun slam, Totem of Null"}};
+                for (String[] t : tabs) m.add(t[0], t[1], t[2], q -> open(x, q, t[1]));
+            }
             case "Maps" -> {
                 for (String id : c.getConfigurationSection("maps").getKeys(false))
-                    m.add(Material.FILLED_MAP, c.getString("maps." + id + ".name"), q -> open(x, q, "map:" + id));
+                    m.add("white", c.getString("maps." + id + ".name"), "Enter or change guards", q -> open(x, q, "map:" + id));
             }
             case "Orbitals" -> {
                 for (String o : XeroStable.ORBITALS)
-                    m.add(Material.FISHING_ROD, o + " orbital", q -> q.getInventory().addItem(x.orbital(o)));
+                    m.add("gold", o + " orbital", "Get a one-use rod", q -> q.getInventory().addItem(x.orbital(o)));
             }
             case "Orbital Settings" -> {
                 for (String s : new String[]{"circle", "heart", "square", "star"})
-                    m.add(Material.TNT, "Cannon shape: " + s, q -> { x.shape.put(q.getUniqueId(), s); q.sendMessage("Shape: " + s); });
+                    m.add("white", "Shape: " + s, "Cannon pattern", q -> { x.shape.put(q.getUniqueId(), s); q.sendMessage(text("<gold>Shape: " + s)); });
             }
             case "Armies" -> {
                 for (String a : c.getConfigurationSection("armies").getKeys(false))
-                    m.add(x.wool(a), c.getString("armies." + a + ".display"), q -> {
-                        x.armyOf.put(q.getUniqueId(), a); open(x, q, "Size"); });
+                    m.add("red", c.getString("armies." + a + ".display"), "Choose this army", q -> {
+                        x.armyOf.put(q.getUniqueId(), a); open(x, q, "Army Size"); });
             }
-            case "Size" -> {
+            case "Army Size" -> {
                 int size = x.size.getOrDefault(p.getUniqueId(), 10);
-                for (int step : new int[]{-100, -10, -1, 1, 10, 100})
-                    m.add(step < 0 ? Material.RED_DYE : Material.LIME_DYE, (step > 0 ? "+" : "") + step, q -> {
-                        x.size.put(q.getUniqueId(), Math.max(1, Math.min(c.getInt("max-army"), size + step))); open(x, q, "Size"); });
-                m.add(Material.EMERALD, "Spawn " + size + " bots", q -> {
-                    q.closeInventory(); x.bots.army(q, x.armyOf.get(q.getUniqueId()), size); });
-                m.add(Material.BARRIER, "Dismiss army", q -> x.bots.clear(q.getUniqueId()));
+                title = "ARMY SIZE";
+                m.slider("Bots", c.getInt("max-army"), size);
+                m.button("<green>SPAWN ARMY", "Summon the number on the slider", (view, q) -> {
+                    Float amount = view.getFloat("amount");
+                    int n = amount == null ? size : Math.round(amount);
+                    x.size.put(q.getUniqueId(), n);
+                    x.bots.army(q, x.armyOf.get(q.getUniqueId()), n);
+                });
+                m.add("red", "Dismiss army", "Remove your bots", q -> x.bots.clear(q.getUniqueId()));
             }
             case "Kits" -> {
                 for (String k : c.getConfigurationSection("kits").getKeys(false))
-                    m.add(Material.CHEST, k + " kit", q -> x.giveKit(q, k));
+                    m.add("white", k + " kit", "Get this kit", q -> x.giveKit(q, k));
             }
             case "Missions" -> {
                 for (String id : c.getConfigurationSection("missions").getKeys(false))
-                    m.add(Material.WRITABLE_BOOK, c.getString("missions." + id + ".name"), q -> x.mission(q, id));
+                    m.add("gold", c.getString("missions." + id + ".name"), "Start mission", q -> x.mission(q, id));
             }
             case "Settings" -> {
                 boolean s = c.getBoolean("stun-slam");
-                m.add(s ? Material.LIME_DYE : Material.GRAY_DYE, "Stun slam: " + (s ? "ON" : "OFF"), q -> {
+                m.toggle("Stun slam", s, "For mace bots", q -> {
                     c.set("stun-slam", !s); x.saveConfig(); open(x, q, "Settings"); });
-                m.add(Material.TOTEM_OF_UNDYING, "Get Totem of Null", q -> q.getInventory().addItem(x.totem()));
-                m.add(Material.GRASS_BLOCK, "Return to overworld", q -> { q.closeInventory(); q.teleport(Bukkit.getWorlds().get(0).getSpawnLocation()); });
+                m.add("gold", "Get Totem of Null", "Freezes null bots when popped", q -> q.getInventory().addItem(x.totem()));
+                m.add("white", "Return to overworld", "Go back to spawn", q -> q.teleport(Bukkit.getWorlds().get(0).getSpawnLocation()));
             }
             default -> {
                 String id = tab.substring(4);
                 boolean on = x.guards.contains(id);
-                m.add(Material.ENDER_PEARL, "Enter map", q -> x.enterMap(q, id));
-                m.add(on ? Material.LIME_DYE : Material.GRAY_DYE, "Guards: " + (on ? "ON" : "OFF"), q -> {
+                m.add("white", "Enter map", "Teleport there", q -> x.enterMap(q, id));
+                m.toggle("Guards", on, "Toggle guards", q -> {
                     x.setGuards(id, !on); open(x, q, "map:" + id); });
+                String base = "maps." + id + ".";
+                int count = c.getInt(base + "guard-count", 8);
+                m.slider("Guards", 1000, count);
+                m.button("<white>SET GUARD COUNT", "Uses the number on the slider", (view, q) -> {
+                    Float amount = view.getFloat("amount");
+                    if (amount != null) c.set(base + "guard-count", Math.round(amount));
+                    x.saveConfig();
+                    if (on) x.setGuards(id, true);
+                    open(x, q, "map:" + id);
+                });
+                boolean boom = c.getBoolean(base + "explosions", true);
+                m.toggle("Explosion damage", boom, "Off keeps the map safe from orbitals", q -> {
+                    c.set(base + "explosions", !boom); x.saveConfig(); open(x, q, "map:" + id); });
+                World w = x.mapSpawn(id).getWorld();
+                boolean night = w.getTime() >= 13000;
+                m.toggle("Night", night, "Day or night", q -> { w.setTime(night ? 6000 : 18000); open(x, q, "map:" + id); });
+                boolean rain = w.hasStorm();
+                m.toggle("Rain", rain, "Weather", q -> { w.setStorm(!rain); open(x, q, "map:" + id); });
+                boolean mobs = w.getDifficulty() != Difficulty.PEACEFUL;
+                m.toggle("Monsters", mobs, "Off also removes wardens", q -> {
+                    w.setDifficulty(mobs ? Difficulty.PEACEFUL : Difficulty.NORMAL); open(x, q, "map:" + id); });
             }
         }
-        p.openInventory(m.inv);
+        if (!tab.equals("Home")) m.add("gray", "Back", "Main menu", q -> open(x, q, "Home"));
+
+        List<DialogBody> body = new ArrayList<>();
+        if (tab.equals("Home")) {
+            for (Material icon : new Material[]{Material.FISHING_ROD, Material.SHIELD, Material.NETHERITE_SWORD})
+                body.add(DialogBody.item(new ItemStack(icon)).build());
+            body.add(DialogBody.plainMessage(text("Select a module. Hover a button to see what it does."), 320));
+        }
+        String heading = "<gold><bold>" + title.toUpperCase();
+        p.showDialog(Dialog.create(f -> f.empty()
+                .base(DialogBase.builder(text(heading)).body(body).inputs(m.inputs).canCloseWithEscape(true).build())
+                .type(DialogType.multiAction(m.buttons)
+                        .exitAction(ActionButton.create(text("<gray>EXIT"), null, 300, null))
+                        .columns(1).build())));
     }
 }

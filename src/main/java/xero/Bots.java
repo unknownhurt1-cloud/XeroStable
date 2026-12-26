@@ -109,32 +109,77 @@ final class Bots {
 
     void destroyAll() { all.values().forEach(b -> b.npc.destroy()); all.clear(); }
 
+    final Map<UUID, Integer> formation = new HashMap<>();   // owner -> number of lines
+
     void line(Player p, int rows) {
-        List<Bot> mine = all.values().stream().filter(b -> p.getUniqueId().equals(b.owner) && !b.guard).toList();
+        formation.put(p.getUniqueId(), rows);
+        for (Bot b : all.values()) {
+            if (!p.getUniqueId().equals(b.owner) || b.guard) continue;
+            b.follow = false; b.target = null; b.enemy = null;
+            b.npc.getNavigator().cancelNavigation();
+        }
+        arrange(p, rows, true);
+    }
+
+    /** Puts the owner's bots in lines behind them; runs again and again so the lines move with the player. */
+    private void arrange(Player p, int rows, boolean snap) {
+        List<Bot> mine = all.values().stream()
+                .filter(b -> p.getUniqueId().equals(b.owner) && !b.guard && b.body() != null).toList();
         if (mine.isEmpty()) return;
         int perRow = (mine.size() + rows - 1) / rows;
-        var back = p.getLocation().getDirection().setY(0).normalize().multiply(-1);
+        Location base = p.getLocation();
+        base.setPitch(0);
+        var back = base.getDirection().setY(0).normalize().multiply(-1);
         var side = new org.bukkit.util.Vector(-back.getZ(), 0, back.getX());
         for (int i = 0; i < mine.size(); i++) {
             Bot b = mine.get(i);
-            b.follow = false; b.target = null; b.enemy = null;
-            b.npc.getNavigator().cancelNavigation();
-            Location l = p.getLocation().add(back.clone().multiply(3 + 2 * (i / perRow)))
-                    .add(side.clone().multiply(i % perRow - (perRow - 1) / 2.0));
-            b.npc.teleport(l, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+            if (b.target != null || b.frozen) continue;
+            int inRow = Math.min(perRow, mine.size() - (i / perRow) * perRow);
+            Location spot = base.clone().add(back.clone().multiply(3 + 2 * (i / perRow)))
+                    .add(side.clone().multiply((i % perRow - (inRow - 1) / 2.0) * 1.5));
+            Location now = b.body().getLocation();
+            double d = now.getWorld() == spot.getWorld() ? now.distanceSquared(spot) : Double.MAX_VALUE;
+            if (snap || d > 144 || (mine.size() > 60 && d > 0.5))
+                b.npc.teleport(spot, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+            else if (d > 1) b.npc.getNavigator().setTarget(spot);
+            else {
+                if (b.npc.getNavigator().isNavigating()) b.npc.getNavigator().cancelNavigation();
+                b.npc.faceLocation(spot.clone().add(back.clone().multiply(-5)).add(0, 1.6, 0));
+            }
         }
     }
 
+    private int cursor;
+
     void tick() {
+        formation.forEach((id, rows) -> {
+            Player owner = Bukkit.getPlayer(id);
+            if (owner != null) arrange(owner, rows, false);
+        });
         Map<String, List<LivingEntity>> byArmy = new HashMap<>();
         for (Bot b : all.values()) if (b.body() != null) byArmy.computeIfAbsent(b.army, k -> new ArrayList<>()).add(b.body());
-        for (Bot b : new ArrayList<>(all.values())) {
+        List<Bot> list = new ArrayList<>(all.values());
+        int budget = Math.min(60, list.size());   // take turns thinking
+        for (int k = 0; k < budget; k++) {
+            cursor = (cursor + 1) % list.size();
+            Bot b = list.get(cursor);
             LivingEntity me = b.body();
             if (me == null || b.frozen) continue;
+            me.setCollidable(false);
+            if (!b.follow && me.getWorld().getPlayers().stream()
+                    .noneMatch(p -> of(p) == null && p.getLocation().distanceSquared(me.getLocation()) < 2304)) {
+                if (b.npc.getNavigator().isNavigating()) b.npc.getNavigator().cancelNavigation();
+                continue;   // nobody within 48 blocks: sleep
+            }
             if (b.cooldown > 0) b.cooldown--;
             if (b.healCooldown > 0) b.healCooldown--;
             if (b.target != null && (b.target.isDead() || !b.target.isValid() || b.target.getWorld() != me.getWorld())) b.target = null;
-            if (b.target == null && b.enemy != null) b.target = nearest(me, byArmy.getOrDefault(b.enemy, List.of()));
+            if (b.target == null && b.enemy != null) {
+                List<LivingEntity> foes = new ArrayList<>(byArmy.getOrDefault(b.enemy, List.of()));
+                if (b.owner == null) for (Player p : me.getWorld().getPlayers())   // enemy armies attack you too
+                    if (of(p) == null && p.getGameMode() == GameMode.SURVIVAL && b.enemy.equals(plugin.armyOf.get(p.getUniqueId()))) foes.add(p);
+                b.target = nearest(me, foes);
+            }
             if (b.target == null && b.guard) b.target = nearest(me, me.getWorld().getPlayers().stream()
                     .filter(p -> of(p) == null && p.getGameMode() == GameMode.SURVIVAL
                             && !b.army.equals(plugin.armyOf.get(p.getUniqueId()))
@@ -146,9 +191,16 @@ final class Bots {
                 if (p == null) continue;
                 if (p.getWorld() != me.getWorld() || p.getLocation().distanceSquared(me.getLocation()) > 900)
                     b.npc.teleport(p.getLocation(), org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-                else if (p.getLocation().distanceSquared(me.getLocation()) > 16) b.npc.getNavigator().setTarget(p, false);
+                else if (p.getLocation().distanceSquared(me.getLocation()) > 16) chase(b, p, false);
             }
         }
+    }
+
+    /** Only start a new path when the target changes: pathfinding is the costly part. */
+    private void chase(Bot b, LivingEntity t, boolean attack) {
+        var current = b.npc.getNavigator().getEntityTarget();
+        if (current == null || current.getTarget() != t || current.isAggressive() != attack)
+            b.npc.getNavigator().setTarget(t, attack);
     }
 
     private LivingEntity nearest(LivingEntity me, List<LivingEntity> list) {
@@ -162,7 +214,7 @@ final class Bots {
     }
 
     private void fight(Bot b, LivingEntity me, LivingEntity t) {
-        b.npc.getNavigator().setTarget(t, true);
+        chase(b, t, true);
         if (me.getLocation().getBlock().getType() == Material.COBWEB) me.getLocation().getBlock().setType(Material.AIR);
         double d = me.getLocation().distance(t.getLocation());
         var max = me.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();

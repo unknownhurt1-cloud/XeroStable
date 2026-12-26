@@ -9,7 +9,6 @@ import org.bukkit.entity.*;
 import org.bukkit.event.*;
 import org.bukkit.event.block.*;
 import org.bukkit.event.entity.*;
-import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.generator.WorldInfo;
@@ -40,19 +39,22 @@ public final class XeroStable extends JavaPlugin implements Listener {
         getServer().getScheduler().runTaskTimer(this, bots::tick, 20, 5);
         getServer().getScheduler().runTaskTimer(this, this::serve, 200, 200);
     }
-    @Override public void onDisable() { bots.destroyAll(); }
+    @Override public void onDisable() { if (bots != null) bots.destroyAll(); }
 
     @Override public boolean onCommand(CommandSender s, Command c, String label, String[] a) {
         if (!(s instanceof Player p)) return true;
         if (!p.hasPermission("xero.use") && !p.isOp()) { p.sendMessage("Operators only."); return true; }
         switch (c.getName()) {
-            case "xero" -> Menu.open(this, p, "Maps");
+            case "xero" -> Menu.open(this, p, "Home");
             case "line" -> {
                 int n = 1;
                 try { if (a.length > 0) n = Integer.parseInt(a[0]); } catch (NumberFormatException ignored) { }
                 bots.line(p, Math.max(1, Math.min(10, n)));
             }
-            case "follow" -> mine(p).forEach(b -> { b.follow = true; b.enemy = null; b.target = null; });
+            case "follow" -> {
+                bots.formation.remove(p.getUniqueId());
+                mine(p).forEach(b -> { b.follow = true; b.enemy = null; b.target = null; });
+            }
             case "fight" -> {
                 if (a.length == 0) { p.sendMessage("/fight <army|stop>: " + getConfig().getConfigurationSection("armies").getKeys(false)); break; }
                 if (a[0].equals("stop")) { bots.all.values().forEach(b -> { b.enemy = null; b.target = null; b.npc.getNavigator().cancelNavigation(); }); break; }
@@ -64,6 +66,7 @@ public final class XeroStable extends JavaPlugin implements Listener {
                                 p.getLocation().add(i % 20 - 10, 0, 20 + i / 20));
                 }
                 String own = armyOf.get(p.getUniqueId());
+                bots.formation.remove(p.getUniqueId());
                 mine(p).forEach(b -> { b.follow = false; b.enemy = a[0]; });
                 bots.all.values().stream().filter(b -> b.army.equals(a[0])).forEach(b -> b.enemy = own);
             }
@@ -123,14 +126,18 @@ public final class XeroStable extends JavaPlugin implements Listener {
         if (!new java.io.File(Bukkit.getWorldContainer(), id).isDirectory()) c.generator(new Flat(floor, roof));
         return c.createWorld();
     }
-    private Location mapSpawn(String id) {
+    Location mapSpawn(String id) {
         boolean real = new java.io.File(Bukkit.getWorldContainer(), id).isDirectory();
         World w = world(id, Material.STONE_BRICKS, null);
         return real ? w.getSpawnLocation() : new Location(w, 0.5, 64, 0.5);
     }
     void enterMap(Player p, String id) { p.closeInventory(); p.teleport(mapSpawn(id)); }
 
+    private final Map<String, BukkitTask> guardTasks = new HashMap<>();
+
     void setGuards(String map, boolean on) {
+        BukkitTask old = guardTasks.remove(map);
+        if (old != null) old.cancel();
         String tagName = "guard_" + map;
         bots.all.values().removeIf(b -> {
             if (b.guard && b.npc.data().get("map", "").equals(tagName)) { b.npc.destroy(); return true; }
@@ -140,10 +147,17 @@ public final class XeroStable extends JavaPlugin implements Listener {
         guards.add(map);
         String army = getConfig().getString("maps." + map + ".army");
         Location s = mapSpawn(map);
-        for (int i = 0; i < 8; i++)
-            bots.spawn(army + "_Guard" + i, army, i % 2 == 0 ? "sword" : "axe", null, true,
-                    s.clone().add(Math.cos(i * Math.PI / 4) * 12, 0, Math.sin(i * Math.PI / 4) * 12))
-                    .npc.data().set("map", tagName);
+        int total = Math.min(1000, getConfig().getInt("maps." + map + ".guard-count", 8));
+        int[] i = {0};
+        guardTasks.put(map, getServer().getScheduler().runTaskTimer(this, () -> {
+            for (int n = 0; n < 4 && i[0] < total; n++, i[0]++) {
+                double angle = i[0] * 2 * Math.PI / 32, radius = 12 + 3 * (i[0] / 32);   // rings of 32
+                bots.spawn(army + "_G" + i[0], army, i[0] % 2 == 0 ? "sword" : "axe", null, true,
+                        s.clone().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius))
+                        .npc.data().set("map", tagName);
+            }
+            if (i[0] >= total) guardTasks.remove(map).cancel();
+        }, 1, 2));
     }
 
     void mission(Player p, String id) {
@@ -164,15 +178,13 @@ public final class XeroStable extends JavaPlugin implements Listener {
     }
 
     // ---------- events ----------
-    @EventHandler void click(InventoryClickEvent e) {
-        if (!(e.getInventory().getHolder() instanceof Menu m)) return;
-        e.setCancelled(true);
-        var a = m.actions.get(e.getRawSlot());
-        if (a != null) getServer().getScheduler().runTask(this, () -> a.accept((Player) e.getWhoClicked()));
+    // Map setting: explosions can be stopped from breaking blocks
+    @EventHandler void boom(EntityExplodeEvent e) {
+        if (!getConfig().getBoolean("maps." + e.getLocation().getWorld().getName() + ".explosions", true)) e.blockList().clear();
     }
 
-    @EventHandler void swap(PlayerSwapHandItemsEvent e) {   // Sneak + F opens the menu
-        if (e.getPlayer().isSneaking() && e.getPlayer().isOp()) { e.setCancelled(true); Menu.open(this, e.getPlayer(), "Maps"); }
+    @EventHandler void swap(PlayerSwapHandItemsEvent e) {   // swap-hands key (bind it to X) opens the menu
+        if (e.getPlayer().isOp()) { e.setCancelled(true); Menu.open(this, e.getPlayer(), "Home"); }
     }
 
     @EventHandler void dead(NPCDeathEvent e) {
@@ -195,7 +207,7 @@ public final class XeroStable extends JavaPlugin implements Listener {
         Entity src = e.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Entity s ? s : e.getDamager();
         Bot a = bots.of(src), v = bots.of(e.getEntity());
         if (a != null && v != null && a.army.equals(v.army)) { e.setCancelled(true); return; }
-        if (src instanceof Player p && a == null && v != null && p.getUniqueId().equals(v.owner)) { e.setCancelled(true); return; }
+        if (src instanceof Player p && a == null && v != null && p.getUniqueId().equals(v.owner)) return;   // you can hit your own bots; they do not hit back
         if (v != null && a == null && src instanceof LivingEntity l) v.target = l;
         // your army defends you and attacks what you hit
         if (src instanceof Player p && a == null && e.getEntity() instanceof LivingEntity l) mine(p).forEach(b -> b.target = l);
