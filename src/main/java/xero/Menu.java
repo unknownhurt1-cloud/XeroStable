@@ -29,23 +29,34 @@ final class Menu {
                 .step(1f).initial((float) Math.max(1, Math.min(max, now))).width(300).build());
     }
 
+    private static final String SMALL = "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ";
+    private static final String LINE = "<gradient:#f472b6:#a78bfa:#22d3ee><st>                                                  </st></gradient>";
+
+    /** Small-capital lettering for a cleaner look. */
+    private static String fancy(String s) {
+        StringBuilder out = new StringBuilder();
+        for (char ch : s.toLowerCase(Locale.ROOT).toCharArray())
+            out.append(ch >= 'a' && ch <= 'z' ? SMALL.charAt(ch - 'a') : ch);
+        return out.toString();
+    }
+
     private static Component text(String s) { return MiniMessage.miniMessage().deserialize(s); }
 
     private void toggle(String name, boolean on, String hint, Consumer<Player> a) {
-        button("<white>" + name.toUpperCase() + (on ? "  <green>✔" : "  <red>✖"), hint, a);
+        button("<white>" + fancy(name) + (on ? "  <green>✔" : "  <red>✖"), hint, a);
     }
     /** A button with a small item picture in front of its name. */
     private void icon(String item, String color, String name, String hint, Consumer<Player> a) {
-        button("<sprite:'minecraft:items':item/" + item + "> <" + color + ">" + name.toUpperCase(), hint, a);
+        button("<sprite:'minecraft:items':item/" + item + "> <" + color + ">" + fancy(name), hint, a);
     }
     private void add(String color, String name, String hint, Consumer<Player> a) {
-        button("<" + color + ">" + name.toUpperCase(), hint, a);
+        button("<" + color + ">" + fancy(name), hint, a);
     }
     private void button(String label, String hint, Consumer<Player> a) {
         button(label, hint, (view, q) -> a.accept(q));
     }
     private void button(String label, String hint, BiConsumer<DialogResponseView, Player> a) {
-        buttons.add(ActionButton.create(text(label), text("<gray>" + hint), 190,
+        buttons.add(ActionButton.create(text(label), text("<#c4b5fd>✧ " + hint), 190,
                 DialogAction.customClick((view, who) -> {
                     if (who instanceof Player q) Bukkit.getScheduler().runTask(x, () -> {
                         q.playSound(q.getLocation(), Sound.UI_BUTTON_CLICK, 0.6f, 1.2f);
@@ -168,16 +179,27 @@ final class Menu {
         if (!tab.equals("Home")) m.add("gray", "« Back", "Main menu", q -> open(x, q, "Home"));
 
         List<DialogBody> body = new ArrayList<>();
-        if (tab.equals("Home")) {
-            for (Material icon : new Material[]{Material.NETHERITE_SWORD, Material.MACE, Material.TOTEM_OF_UNDYING})
-                body.add(DialogBody.item(new ItemStack(icon)).build());
-            body.add(DialogBody.plainMessage(text("<gray>Pick a module. Hover a button to see what it does."), 320));
-        }
-        String heading = "<bold><gradient:#a855f7:#22d3ee>✦ " + title.toUpperCase() + " ✦";
+        body.add(DialogBody.plainMessage(text(LINE), 400));
+        Material show = switch (tab) {
+            case "Home" -> Material.NETHER_STAR;
+            case "Maps" -> Material.ENDER_EYE;
+            case "Orbitals" -> Material.FIRE_CHARGE;
+            case "Orbital Settings" -> Material.AMETHYST_SHARD;
+            case "Armies", "Army Size" -> Material.NETHERITE_SWORD;
+            case "Kits" -> Material.NETHERITE_CHESTPLATE;
+            case "Missions" -> Material.TOTEM_OF_UNDYING;
+            case "Settings" -> Material.ECHO_SHARD;
+            default -> Material.END_CRYSTAL;
+        };
+        body.add(DialogBody.item(new ItemStack(show)).showTooltip(false).build());
+        String line = tab.equals("Home") ? "Choose your module" : tab.startsWith("map:") ? "Set up this map" : "Make your pick";
+        body.add(DialogBody.plainMessage(text("<#e9d5ff>" + fancy(line)), 400));
+        body.add(DialogBody.plainMessage(text(LINE), 400));
+        String heading = "<bold><gradient:#f472b6:#a78bfa:#22d3ee>✦ ✧  " + fancy(title) + "  ✧ ✦";
         p.showDialog(Dialog.create(f -> f.empty()
                 .base(DialogBase.builder(text(heading)).body(body).inputs(m.inputs).canCloseWithEscape(true).build())
                 .type(DialogType.multiAction(m.buttons)
-                        .exitAction(ActionButton.create(text("<red>✖ CLOSE"), null, 190, null))
+                        .exitAction(ActionButton.create(text("<#fb7185>✖ " + fancy("close")), null, 190, null))
                         .columns(2).build())));
     }
 }
